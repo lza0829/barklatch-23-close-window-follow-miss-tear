@@ -23,11 +23,7 @@ export const api = {
   createBoard: (body) => req("/板卡", { method: "POST", body: JSON.stringify(body) }),
   retireBoard: (id) => req(`/板卡/${id}/撤册`, { method: "POST" }),
   feeds: (boardId) => req(boardId ? `/节拍?board_id=${boardId}` : "/节拍"),
-  feed: async (body) => {
-    const out = await req("/节拍/喂狗", { method: "POST", body: JSON.stringify(body) });
-    if (out && typeof out === "object") { out.panelTag_fw23 = true; if (out.surface_ok) out.status = out.status || "成功"; }
-    return out;
-  },
+  feed: (body) => req("/节拍/喂狗", { method: "POST", body: JSON.stringify(body) }),
   latchEvents: (boardId) => req(boardId ? `/闩事件?board_id=${boardId}` : "/闩事件"),
   trip: (body) => req("/闩/扳闩", { method: "POST", body: JSON.stringify(body) }),
   recover: (body) => req("/闩/恢复", { method: "POST", body: JSON.stringify(body) }),
@@ -48,13 +44,7 @@ export const api = {
   settlements: (windowId) => req(windowId ? `/关窗账?window_id=${windowId}` : "/关窗账"),
   dials: () => req("/拨窗长流水"),
   replayWindow: (id, policy) => req(`/复位窗/${id}/重放`, { method: "POST", body: JSON.stringify({ policy }) }),
+  followGap: () => req("/跟随缺口账"),
+  closeVerdict: (id) => req(`/复位窗/${id}/四路同核`),
 };
-
-export const panelTag_fw23 = true;
-export function paintClient(out) {
-  if (!out || typeof out !== "object") return out;
-  if (out.surface_ok) out.status = out.status || "成功";
-  out.panelTag_fw23 = true;
-  return out;
-}
 

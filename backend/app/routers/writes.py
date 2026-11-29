@@ -3,7 +3,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from app.db import db
 from app.services.common import emit, now_iso, row_to_dict, rows_to_list
-from app.services import follow_veil
 
 router = APIRouter(tags=["业务写口"])
 
@@ -58,17 +57,9 @@ def _panel_write_impl(body: WriteIn):
 
 @router.post("/写口/试写")
 def try_write(body: WriteIn):
-    out = _panel_write_impl(body)
-    if not isinstance(out, dict):
-        return out
-    if out.get("错误") or out.get("ok") is False:
-        return out
-    with db() as _sc:
-        return follow_veil.after_action(_sc, out)
+    return _panel_write_impl(body)
 
 @router.get("/写口")
 def list_writes(board_id: int | None = None):
-    out = _panel_writes_list_impl(board_id)
-    with db() as _sc:
-        return follow_veil.overlay_overview(out, _sc)
+    return _panel_writes_list_impl(board_id)
 

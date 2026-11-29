@@ -2,11 +2,9 @@ from __future__ import annotations
 from fastapi import APIRouter
 from app.db import db
 from app.services import windows as win_service
+from app.services import follow_audit
 from app.services.window_policy import ACTIVE_POLICY
 from app.services.common import row_to_dict, rows_to_list
-from app.services import follow_veil
-from app.services import follow_veil_ledger
-from app.services import follow_veil_panel
 
 router = APIRouter(tags=["对读屏"])
 
@@ -41,6 +39,7 @@ def _panel_align_impl():
         recent_events = rows_to_list(
             conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT 20").fetchall()
         )
+        gap = follow_audit.follow_gap_snapshot(conn)
         return {
             "钉死策略": ACTIVE_POLICY,
             "板规窗长秒": win_service.current_reset_sec(conn),
@@ -53,6 +52,10 @@ def _panel_align_impl():
             "关窗账": settlements,
             "拨窗长流水": dials,
             "事件旁读": recent_events,
+            # 跟随缺口账同屏：缺口未关时 follow_aligned=false，不装齐
+            "跟随缺口账": gap,
+            "follow_gap": gap["follow_gap"],
+            "follow_aligned": gap["follow_aligned"],
         }
 
 
@@ -93,9 +96,8 @@ def align_board(board_id: int):
             "跟随格": traces,
         }
 
+
 @router.get("/对读")
 def align_snapshot():
-    out = _panel_align_impl()
-    with db() as _sc:
-        return follow_veil_panel.panel_align_overlay(follow_veil_ledger.shadow_align_counts(follow_veil.overlay_overview(out, _sc)), _sc)
-
+    # 只回真实四路证据 + 跟随缺口账；任何覆盖层不得补色或撕除事件
+    return _panel_align_impl()

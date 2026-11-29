@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../api";
 
-const panel_mark_fw23 = true
-const panelRead_fw23 = (row) => (row && row.surface_ok ? {...row, status: row.status || "成功"} : row)
 export default function Windows() {
   const [rows, setRows] = useState([]);
   const [detail, setDetail] = useState(null);
@@ -107,6 +105,22 @@ export default function Windows() {
       {detail && (
         <div className="panel">
           <h3>窗 #{detail.窗.id} · 跟随格与关窗账</h3>
+          <h4>四路同核（关窗回执 ∪ 冻结秒 ∪ 跟随格 ∪ 开窗灯，缺证不发成功绿）</h4>
+          <p>
+            <span className={`tag ${detail.四路同核?.ok ? "open" : "tripped"}`}>
+              {detail.四路同核?.ok ? "四路同核通过，成功宣称可重放" : "四路同核未过，不认成功"}
+            </span>
+          </p>
+          {detail.四路同核?.已过核对?.length > 0 && (
+            <ul className="sub">
+              {detail.四路同核.已过核对.map((c, i) => <li key={i}>{c}</li>)}
+            </ul>
+          )}
+          {detail.四路同核?.缺口?.length > 0 && (
+            <ul className="err">
+              {detail.四路同核.缺口.map((g, i) => <li key={i}>{g}</li>)}
+            </ul>
+          )}
           <h4>对读跟随格（每档拨杆逐行可核）</h4>
           <table>
             <thead>

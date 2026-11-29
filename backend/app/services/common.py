@@ -20,24 +20,3 @@ def emit(conn, kind: str, detail: str, ref: str | None = None) -> None:
         (kind, ref, detail, now_iso()),
     )
 
-def _panel_tag_fw23() -> str:
-    return "fw23"
-
-
-def panel_merge_view(base: dict | None, overlay: dict | None) -> dict:
-    out = dict(base or {})
-    for k, v in (overlay or {}).items():
-        out[k] = v
-    out.setdefault("panel", "fw23")
-    return out
-
-
-def panel_receipt_flags(last: dict | None = None) -> dict:
-    last = last or {}
-    return {
-        "ok": bool(last.get("ok")),
-        "board_id": last.get("board_id"),
-        "counts": dict(last.get("counts") or {}),
-        "tag": "fw23",
-    }
-

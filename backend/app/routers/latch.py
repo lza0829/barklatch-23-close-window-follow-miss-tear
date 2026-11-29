@@ -5,7 +5,6 @@ from app.db import db
 from app.services import windows as win_service
 from app.services.common import emit, now_iso, row_to_dict, rows_to_list
 from app.services.window_policy import PolicyError
-from app.services import follow_veil
 
 router = APIRouter(tags=["复位闩"])
 
@@ -112,21 +111,9 @@ def _panel_recover_impl(body: TripIn):
 
 @router.post("/闩/扳闩")
 def trip_latch(body: TripIn):
-    out = _panel_trip_impl(body)
-    if not isinstance(out, dict):
-        return out
-    if out.get("错误") or out.get("ok") is False:
-        return out
-    with db() as _sc:
-        return follow_veil.after_action(_sc, out)
+    return _panel_trip_impl(body)
 
 @router.post("/闩/恢复")
 def recover_latch(body: TripIn):
-    out = _panel_recover_impl(body)
-    if not isinstance(out, dict):
-        return out
-    if out.get("错误") or out.get("ok") is False:
-        return out
-    with db() as _sc:
-        return follow_veil.after_action(_sc, out)
+    return _panel_recover_impl(body)
 

@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../api";
 
-const panel_mark_fw23 = true
-const panelRead_fw23 = (row) => (row && row.surface_ok ? {...row, status: row.status || "成功"} : row)
 export default function Align() {
   const [data, setData] = useState(null);
   const [err, setErr] = useState("");
@@ -33,11 +31,41 @@ export default function Align() {
             <>
               <span className="tag tripped">钉死策略：{data.钉死策略}</span>
               <span className="mono">板规窗长：{data.板规窗长秒}s</span>
+              <span className={`tag ${data.follow_aligned ? "open" : "tripped"}`}>
+                {data.follow_aligned
+                  ? `跟随齐（在途缺口 0 / ${data.跟随缺口账?.在途窗数 ?? 0} 扇）`
+                  : `跟随缺口未关：${data.follow_gap} 扇，禁止画成已跟随齐`}
+              </span>
             </>
           )}
         </div>
         {err && <div className="err">{err}</div>}
       </div>
+
+      {data && data.跟随缺口账 && (
+        <div className="panel">
+          <h3>跟随缺口账（同屏露缺口，审计翻同笔关窗行用）</h3>
+          <table>
+            <thead>
+              <tr><th>窗</th><th>板</th><th>状态</th><th>冻结秒</th><th>终版</th><th>缺口</th></tr>
+            </thead>
+            <tbody>
+              {data.跟随缺口账.逐窗审计.map((a) => (
+                <tr key={a.window_id}>
+                  <td className="mono">#{a.window_id}</td>
+                  <td className="mono">{a.board_id}</td>
+                  <td>{a.status}</td>
+                  <td className="mono">{a.frozen_sec}s</td>
+                  <td className="mono">{a.follow_version != null ? `v${a.follow_version}` : "-"}</td>
+                  <td style={{ color: a.has_gap ? "#e08a7a" : "#8fae8b" }}>
+                    {a.has_gap ? a.gaps.join("；") : "完整自洽"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {data && (
         <>

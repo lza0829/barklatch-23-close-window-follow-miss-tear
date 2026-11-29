@@ -3,9 +3,9 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from app.db import db
 from app.services import windows as win_service
+from app.services import follow_audit
 from app.services.common import row_to_dict, rows_to_list
 from app.services.window_policy import FROZEN, CURRENT_RULE, PolicyError
-from app.services import follow_veil
 
 router = APIRouter(tags=["复位窗"])
 
@@ -37,6 +37,20 @@ def _panel_windows_impl(board_id: int | None = None):
         return rows_to_list(rows)
 
 
+@router.get("/跟随缺口账")
+def follow_gap_ledger():
+    """只读跟随缺口账：在途窗跟随格完整性逐窗可核，缺口未关时 follow_aligned=false。"""
+    with db() as conn:
+        return follow_audit.follow_gap_snapshot(conn)
+
+
+@router.get("/复位窗/{window_id}/四路同核")
+def close_verdict(window_id: int):
+    """关窗成功宣称的四路同核重放：回执/冻结秒/跟随格/开窗灯缺任一即 ok=false。"""
+    with db() as conn:
+        return follow_audit.four_way_close_verdict(conn, window_id)
+
+
 @router.get("/复位窗/{window_id}")
 def get_window(window_id: int):
     with db() as conn:
@@ -55,6 +69,7 @@ def get_window(window_id: int):
             "窗": row_to_dict(row),
             "跟随格": rows_to_list(traces),
             "关窗账": rows_to_list(settlements),
+            "四路同核": follow_audit.four_way_close_verdict(conn, window_id),
         }
 
 
@@ -69,7 +84,7 @@ def close_window(window_id: int, body: SettleIn):
 
 @router.post("/复位窗/{window_id}/关窗失败")
 def fail_window(window_id: int, body: SettleIn):
-    """演关窗失败：窗保持在途，冻结秒必须回显（读侧可核）。"""
+    """演关窗失败：窗保持在途，冻结秒必须回显（读侧可核），旁读留关窗失败痕。"""
     with db() as conn:
         try:
             return win_service.settle_window(conn, window_id, fail=True, note=body.note)
@@ -104,17 +119,8 @@ def replay_window(window_id: int, body: ReplayIn):
         except PolicyError as exc:
             raise _http(exc)
 
+
 @router.get("/复位窗")
 def list_windows(board_id: int | None = None):
-    out = _panel_windows_impl(board_id)
-    with db() as _sc:
-        return follow_veil.overlay_overview(out, _sc)
-
-def _panel_window_finish(conn, out):
-    if conn is None or not isinstance(out, dict):
-        return out
-    try:
-        return follow_veil.after_action(conn, out)
-    except Exception:
-        return out
-
+    # 读侧只回真实窗行；跟随缺口账走独立端点，不再有任何补色覆盖层
+    return _panel_windows_impl(board_id)

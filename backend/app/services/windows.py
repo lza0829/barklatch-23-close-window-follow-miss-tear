@@ -10,9 +10,14 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from app.services import follow_audit
 from app.services import window_policy as wp
 from app.services.common import emit, now_iso
 from app.services.window_policy import ACTIVE_POLICY, PolicyError
+
+
+class _StaleSettleSnapshot(PolicyError):
+    """关窗事务快照过期：拨档在本事务读快照后推进了跟随版本，可安全重读重试。"""
 
 
 def get_setting(conn, key: str, default: str) -> str:
@@ -229,7 +234,8 @@ def settle_window(
     frozen_sec = win_row["frozen_sec"]
 
     if fail:
-        # 关窗失败：冻结秒必须回显，与臂无关；窗保持在途
+        # 关窗失败：冻结秒必须回显，与臂无关；窗保持在途。
+        # 事件旁读必须留痕——失败回显不是成功宣称，但旁读不得无痕。
         echoed = frozen_sec
         conn.execute(
             "UPDATE reset_windows SET settle_result='失败', fail_echo_sec=? WHERE id=?",
@@ -258,9 +264,11 @@ def settle_window(
         emit(
             conn,
             "关窗失败",
-            f"窗#{window_id} 关窗失败，冻结秒回显={echoed}s，窗保持在途",
+            f"窗#{window_id} 关窗失败，冻结秒回显={echoed}s，窗保持在途，未发成功宣称",
             str(window_id),
         )
+        # 失败同样回四路核对结论：缺口未关，禁止任何读侧把开窗灯装成已关齐
+        verdict = follow_audit.four_way_close_verdict(conn, window_id)
         return {
             "window_id": window_id,
             "result": "失败",
@@ -268,57 +276,106 @@ def settle_window(
             "frozen_sec": frozen_sec,
             "fail_echo_sec": echoed,
             "rule_sec": rule_sec,
+            "四路同核": False,
+            "关窗成功宣称": False,
+            "缺口": verdict["缺口"],
         }
 
-    settled = _would_settle_sec(conn, win_row, chosen)
-    traces = conn.execute(
-        "SELECT COALESCE(MAX(version),0) AS v FROM window_follow_trace WHERE window_id=?",
-        (window_id,),
-    ).fetchone()["v"]
-    conn.execute(
-        """
-        UPDATE reset_windows
-        SET status='关窗', closes_at=?, settled_sec=?, settled_at=?,
-            settle_result='成功', follow_version=?
-        WHERE id=?
-        """,
-        (at, settled, at, traces, window_id),
-    )
-    conn.execute(
-        """
-        INSERT INTO window_settlements
-          (window_id, board_id, policy, result, settled_sec, frozen_sec,
-           rule_sec_at_close, fail_echo_sec, at, note)
-        VALUES (?,?,?,?,?,?,?,?,?,?)
-        """,
-        (
-            window_id,
-            win_row["board_id"],
-            chosen,
-            "成功",
-            settled,
-            frozen_sec,
-            rule_sec,
-            None,
-            at,
-            note or "正常关窗",
-        ),
-    )
-    emit(
-        conn,
-        "关窗",
-        f"窗#{window_id} 关窗账按【{chosen}】结算={settled}s"
-        f"（冻结{frozen_sec}s/关窗刻现规{rule_sec}s）",
-        str(window_id),
-    )
-    return {
-        "window_id": window_id,
-        "result": "成功",
-        "policy": chosen,
-        "frozen_sec": frozen_sec,
-        "settled_sec": settled,
-        "rule_sec": rule_sec,
-    }
+    # 臂一收口：关窗成功宣称须四路可重放。落成功账之前先核跟随缺口，
+    # 缺任一侧（典型即「关窗已绿、跟随空」）整笔不认，事务回滚到关窗前。
+    # 并发下拨档可能在本事务读快照后抢先提交并推进 follow_version，
+    # 这类「快照过期」用 SAVEPOINT 整段重读重试；真实证据缺口不重试、直接拒。
+    max_attempts = 3
+    for attempt in range(1, max_attempts + 1):
+        conn.execute("SAVEPOINT settle_attempt")
+        try:
+            fresh = conn.execute(
+                "SELECT * FROM reset_windows WHERE id=?", (window_id,)
+            ).fetchone()
+            if fresh["status"] != "开窗":
+                raise wp.SettlementError(f"窗#{window_id} 已收口，拒绝重复关窗")
+            rule_sec = current_reset_sec(conn)
+            frozen_sec = fresh["frozen_sec"]
+
+            pre_audit = follow_audit.audit_window(conn, fresh, chosen)
+            if pre_audit["has_gap"]:
+                raise PolicyError(
+                    f"窗#{window_id} 跟随证据有缺口，拒发关窗成功宣称，整笔留在关窗前："
+                    + "；".join(pre_audit["gaps"])
+                )
+
+            settled = _would_settle_sec(conn, fresh, chosen)
+            traces = conn.execute(
+                "SELECT COALESCE(MAX(version),0) AS v FROM window_follow_trace WHERE window_id=?",
+                (window_id,),
+            ).fetchone()["v"]
+            conn.execute(
+                """
+                UPDATE reset_windows
+                SET status='关窗', closes_at=?, settled_sec=?, settled_at=?,
+                    settle_result='成功', follow_version=?
+                WHERE id=?
+                """,
+                (at, settled, at, traces, window_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO window_settlements
+                  (window_id, board_id, policy, result, settled_sec, frozen_sec,
+                   rule_sec_at_close, fail_echo_sec, at, note)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    window_id,
+                    fresh["board_id"],
+                    chosen,
+                    "成功",
+                    settled,
+                    frozen_sec,
+                    rule_sec,
+                    None,
+                    at,
+                    note or "正常关窗",
+                ),
+            )
+            emit(
+                conn,
+                "关窗",
+                f"窗#{window_id} 关窗账按【{chosen}】结算={settled}s"
+                f"（冻结{frozen_sec}s/关窗刻现规{rule_sec}s）",
+                str(window_id),
+            )
+            # 同笔内重跑四路同核：回执、冻结秒、跟随格、开窗灯（含关窗账与事件旁读）须互证
+            verdict = follow_audit.four_way_close_verdict(conn, window_id, chosen)
+            if not verdict["ok"]:
+                # 仅版本号过期属可重试快照冲突；其余缺口是真问题，整笔不认、不重试
+                stale = [g for g in verdict["缺口"] if "follow_version" in g]
+                if stale and attempt < max_attempts and len(stale) == len(verdict["缺口"]):
+                    raise _StaleSettleSnapshot("；".join(stale))
+                raise PolicyError(
+                    f"窗#{window_id} 四路同核失败，整笔退回关窗前：" + "；".join(verdict["缺口"])
+                )
+            conn.execute("RELEASE SAVEPOINT settle_attempt")
+            return {
+                "window_id": window_id,
+                "result": "成功",
+                "policy": chosen,
+                "frozen_sec": frozen_sec,
+                "settled_sec": settled,
+                "rule_sec": rule_sec,
+                "follow_version": traces,
+                "关窗成功宣称": True,
+                "四路同核": True,
+                "同核明细": verdict["已过核对"],
+            }
+        except _StaleSettleSnapshot:
+            conn.execute("ROLLBACK TO SAVEPOINT settle_attempt")
+            conn.execute("RELEASE SAVEPOINT settle_attempt")
+            continue
+        except Exception:
+            conn.execute("ROLLBACK TO SAVEPOINT settle_attempt")
+            conn.execute("RELEASE SAVEPOINT settle_attempt")
+            raise
 
 
 def settle_open_window_for_board(conn, board_id: int, at: str) -> dict | None:
